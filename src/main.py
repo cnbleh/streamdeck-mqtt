@@ -24,6 +24,9 @@ def print_deck_info(index, deck):
 
 
 if __name__ == "__main__":
+    # Flush each line so output shows up in journald / docker logs promptly
+    sys.stdout.reconfigure(line_buffering=True)
+    sys.stderr.reconfigure(line_buffering=True)
     try:
         streamdecks = DeviceManager().enumerate()
         print("Found {} Stream Deck(s).\n".format(len(streamdecks)))

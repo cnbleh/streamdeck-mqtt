@@ -44,9 +44,7 @@ class StreamDeckMQTT:
             print(f"Error loading configuration: {e}")
             self.config = {"brightness": DEFAULT_BRIGHTNESS, "keys": []}
 
-        for i in range(self.deck.key_count()):
-            if i >= len(self.config["keys"]):
-                self.config["keys"].append({})
+        self.config["keys"] = self._normalize_keys(self.config.get("keys"))
 
         self.init()
 
@@ -70,6 +68,15 @@ class StreamDeckMQTT:
             self.mqtt_client.loop_stop()
             self.mqtt_client.disconnect()
 
+    def _normalize_keys(self, keys):
+        """Return a list with exactly one config dict per physical key."""
+        if not isinstance(keys, list):
+            keys = []
+        count = self.deck.key_count()
+        keys = [k if isinstance(k, dict) else {} for k in keys[:count]]
+        keys += [{} for _ in range(count - len(keys))]
+        return keys
+
     def _save_config(self):
         with self.config_lock:
             with open(CONFIG_FILE, 'w') as f:
@@ -79,8 +86,25 @@ class StreamDeckMQTT:
         self.deck.reset()
         self.deck.set_brightness(self.config.get("brightness", DEFAULT_BRIGHTNESS))
 
-        serialNumber = self.deck.get_serial_number()
+        self.serial_number = self.deck.get_serial_number()
+        self._subscribe()
+        # Re-subscribe whenever the client reconnects (e.g. broker restart),
+        # since a clean session drops subscriptions on the broker side.
+        self.mqtt_client.on_connect = self._on_connect
 
+        self.deck.set_key_callback(self.key_change_callback)
+        self.update_keys()
+        self.mqtt_client.on_message = self.on_message
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties):
+        if reason_code == 0:
+            print(f"MQTT (re)connected, subscribing (rc={reason_code})")
+            self._subscribe()
+        else:
+            print(f"MQTT connect failed (rc={reason_code})")
+
+    def _subscribe(self):
+        serialNumber = self.serial_number
         topics = [
             "streamdeck/brightness",
             f"streamdeck/{serialNumber}/brightness",
@@ -97,10 +121,6 @@ class StreamDeckMQTT:
         for idx in range(0, self.deck.key_count()):
             self.mqtt_client.subscribe(f"streamdeck/config/{idx}")
             self.mqtt_client.subscribe(f"streamdeck/{serialNumber}/config/{idx}")
-
-        self.deck.set_key_callback(self.key_change_callback)
-        self.update_keys()
-        self.mqtt_client.on_message = self.on_message
 
     def on_message(self, client, userdata, msg):
         topic = msg.topic
@@ -140,8 +160,11 @@ class StreamDeckMQTT:
     def update_config(self, payload):
         try:
             config = json.loads(payload)
+            if not isinstance(config, list):
+                print("Error: config payload must be a JSON array of key configs")
+                return
             with self.config_lock:
-                self.config["keys"] = config
+                self.config["keys"] = self._normalize_keys(config)
             self._save_config()
             self.update_keys()
         except json.JSONDecodeError as e:
@@ -152,6 +175,9 @@ class StreamDeckMQTT:
     def update_config_key(self, payload, key):
         try:
             config = json.loads(payload)
+            if not isinstance(config, dict):
+                print(f"Error: config for key {key} must be a JSON object")
+                return
             if not 0 <= key < self.deck.key_count():
                 print(f"Error: key index {key} out of range")
                 return
@@ -211,13 +237,15 @@ class StreamDeckMQTT:
         key_width, key_height = self.deck.key_image_format()['size']
         with self.config_lock:
             key_config = self.config["keys"][key]
-        if not key_config:
-            return
 
         icon_string = key_config.get("icon")
         label = key_config.get("label")
+        if label is not None:
+            label = str(label)
 
         if not icon_string and not label:
+            # Nothing to show: blank the key so a previous image doesn't linger
+            self.deck.set_key_image(key, None)
             return
 
         try:
@@ -259,9 +287,8 @@ class StreamDeckMQTT:
     def update_keys(self):
         with self.config_lock:
             keys_config = self.config["keys"].copy()
-        for idx, c in enumerate(keys_config):
-            if c:
-                self.update_key(idx)
+        for idx in range(len(keys_config)):
+            self.update_key(idx)
 
     def key_change_callback(self, deck, key, state):
         with deck:

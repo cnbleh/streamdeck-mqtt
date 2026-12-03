@@ -67,8 +67,30 @@ Create a data.json file (can be empty initially), this will persist the config o
 | key | type | | description |
 | ---| --- |  --- | --- |
 | type | enum("icon") | required | currently unused, but required to be "icon" |
-| icon | string | required | a mdi string from home assistant like mdi:lightbulb or actual svg content |
-| color | hex color or color name | optional | that color will be set to fill the mdi icon or svg. Defaults to "blue" |
+| icon | string | optional* | a mdi string from home assistant like mdi:lightbulb or actual svg content |
+| color | hex color or color name | optional | fill color for a mdi icon. Defaults to "blue". Raw svg content keeps its own colors |
+| label | string | optional* | text drawn on the key. Use `\n` for multiple lines |
+| label_color | hex color or color name | optional | color of the label text. Defaults to "white" |
+
+\* A key needs an `icon`, a `label`, or both; a key with neither is left blank.
+With both, the icon is shrunk to the top of the key and the label is drawn beneath it.
+With only a label, the text is centred on the key.
+
+Example `data.json`:
+
+```json
+{
+  "brightness": 60,
+  "keys": [
+    { "type": "icon", "icon": "mdi:lightbulb", "color": "#ffcc00" },
+    { "type": "icon", "icon": "mdi:lightbulb", "color": "#ffcc00", "label": "Kitchen" },
+    { "type": "icon", "label": "Movie\nMode", "label_color": "red" }
+  ]
+}
+```
+
+To change a single key at runtime, publish the same object to `streamdeck/config/<keyIdx>`, e.g.
+`{"type": "icon", "icon": "mdi:fan", "label": "Fan"}`.
 
 ## MQTT settings
 
@@ -79,7 +101,7 @@ To Configure the MQTT-Client there are Environment Variables.
 | MQTT_HOST | required | the host address of what MQTT Broker you will use |
 | MQTT_PORT| optional; default 1883 | If you do different port then 1883 u can use this to change it |
 | MQTT_USER | required | The user-name that is registered at the broker |
-| MQTT_PASS | optional (i guess) | You can omit the password if you have an unsecured broker |
+| MQTT_PASS | required | The password for that user |
 
 ## Topics
 
@@ -105,25 +127,26 @@ Sets the brightness to the last set brightness from the `data.json`.
 
 #### `streamdeck/config` & `streamdeck/<serialNumber>/config`
 
-Will override all keys. The payload has the same Schema as the Keys in the `data.json`.
+Will override all keys. The payload is a JSON array with the same schema as `keys` in the `data.json`.
+Keys missing from the end of the array are cleared.
 
 #### `streamdeck/config/<keyIdx>` & `streamdeck/<serialNumber>/config/<keyIdx>`
 
-It updates the one key by the index. Please see the key-schema.
+It updates the one key by the index. Please see the key-schema. Send `{}` to clear a key.
 
 ### Publish
 
 Every key-press will publish the following Topics
 
 Use
-`streamdeck/<key>` or 
-`streamdeck/<key>/<serialNumber>`
+`streamdeck/<key>` or
+`streamdeck/<serialNumber>/<key>`
 for regular button push events.
 
 If you want to use keys as a e.g. dimmer you can listen to
 `streamdeck/<key>/down`
-`streamdeck/<key>/<serialNumber>/down`
+`streamdeck/<serialNumber>/<key>/down`
 and
 `streamdeck/<key>/up`
-`streamdeck/<key>/<serialNumber>/up`
+`streamdeck/<serialNumber>/<key>/up`
 
